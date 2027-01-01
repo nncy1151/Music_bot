@@ -76,19 +76,18 @@ def _opts() -> dict:
 
 
 def lookup(query: str) -> dict:
-    """Naam ya link se gaana dhoondhta hai (stream URL abhi nahi, play ke time par)."""
-    opts = _opts()
-    opts["extract_flat"] = True
-    with YoutubeDL(opts) as ydl:
+    """Naam ya link se gaana dhoondhta hai. Full info leta hai, taaki video ID pakki mile."""
+    with YoutubeDL(_opts()) as ydl:
         info = ydl.extract_info(query, download=False)
     if info.get("entries") is not None:
         entries = [e for e in info["entries"] if e]
         if not entries:
             raise ValueError("no results")
         info = entries[0]
-    url = info.get("webpage_url") or info.get("url") or ""
-    if not url.startswith("http"):
-        url = f"https://www.youtube.com/watch?v={info.get('id')}"
+    vid = info.get("id")
+    if not vid:
+        raise ValueError("no results")  # ID nahi mili, matlab YouTube ne khaali jawab diya
+    url = info.get("webpage_url") or f"https://www.youtube.com/watch?v={vid}"
     return {
         "title": info.get("title") or query,
         "url": url,
@@ -162,6 +161,11 @@ def friendly_error(exc: Exception, title: str) -> str:
         return ui.notice("⚠️", "Voice chat is off", "Start a voice chat in this group, then send /play again.")
     if isinstance(exc, NoAudioSourceFound):
         return ui.notice("❌", "No audio found", f"{esc(title)} has no playable audio. Try another track.")
+    if str(exc) == "no results" or "truncated" in text:
+        return ui.notice(
+            "❌", "Nothing found",
+            "YouTube gave no result. Try another name, or check the YOUTUBE_COOKIES setup in README.",
+        )
     if "confirm you" in text or "not a bot" in text:
         return ui.notice("❌", "YouTube blocked this request", "Owner needs to set YOUTUBE_COOKIES. See README.")
     return ui.notice("❌", "Could not play", f"{esc(title)}. Check the name or link and try again.")
@@ -194,12 +198,12 @@ async def _edit(msg, text: str) -> None:
 
 
 async def _animate(msg, head: str, title: str, task, note: str) -> None:
-    """Progress bar ko 20 se 90 tak badhata hai jab tak lookup khatam na ho."""
+    """Progress bar 20 se 90 tak badhta hai. Har edit ke beech 2 second ka gap, taaki Telegram flood wait na de."""
     for pct in (20, 45, 70, 90):
         if task.done():
             break
         await _edit(msg, ui.progress_text(head, title, pct, note))
-        await asyncio.sleep(1)
+        await asyncio.sleep(2)
 
 
 def _replace_np(st: ChatState, new_msg) -> None:
