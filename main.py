@@ -1,6 +1,7 @@
 """Entry point: bot aur assistant start karta hai, '/' command menu set karta hai, aur chalta rehta hai."""
 import asyncio
 import logging
+import os
 
 from pyrogram.errors import FloodWait
 from pyrogram.types import (
@@ -10,10 +11,16 @@ from pyrogram.types import (
     BotCommandScopeDefault,
 )
 
-from bot import fun, games, general, moderation, music, protect  # noqa: F401  (import se handlers register hote hain)
-from bot.clients import app, assistant, call
-from bot.config import BOT_NAME
-from bot.texts import COMMANDS
+try:
+    from bot import fun, games, general, moderation, music, protect  # noqa: F401  (import se handlers register hote hain)
+except ImportError:
+    # Koi file nahi mili to logs mein bot folder ki list dikhegi, taaki pata chale kya missing hai
+    print("bot folder mein ye files hain:", sorted(os.listdir("bot")), flush=True)
+    raise
+
+from bot.clients import app, assistant, call  # noqa: E402
+from bot.config import BOT_NAME  # noqa: E402
+from bot.texts import COMMANDS  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 LOG = logging.getLogger("musicbot")
