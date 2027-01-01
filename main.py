@@ -19,8 +19,16 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 LOG = logging.getLogger("musicbot")
 
 
+async def _reset_client() -> None:
+    """Adhura connection band karta hai, taaki agla start saaf ho."""
+    try:
+        await app.stop()
+    except Exception:
+        pass
+
+
 async def start_with_retry() -> None:
-    """Telegram login par FloodWait aaye to crash nahi karega, wait karke dobara try karega."""
+    """Telegram login par FloodWait ya connection error aaye to crash nahi karega, wait karke dobara try karega."""
     while True:
         try:
             await app.start()
@@ -28,7 +36,12 @@ async def start_with_retry() -> None:
         except FloodWait as exc:
             wait = int(getattr(exc, "value", 60) or 60)
             LOG.warning("Telegram ne %s second ka wait manga. Wait ke baad dobara try karunga.", wait)
+            await _reset_client()
             await asyncio.sleep(wait + 5)
+        except ConnectionError as exc:
+            LOG.warning("Connection error: %s. 15 second baad dobara try karunga.", exc)
+            await _reset_client()
+            await asyncio.sleep(15)
 
 
 async def register_commands() -> None:
