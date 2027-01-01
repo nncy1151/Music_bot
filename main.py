@@ -2,6 +2,7 @@
 import asyncio
 import logging
 
+from pyrogram.errors import FloodWait
 from pyrogram.types import (
     BotCommand,
     BotCommandScopeAllGroupChats,
@@ -18,6 +19,18 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 LOG = logging.getLogger("musicbot")
 
 
+async def start_with_retry() -> None:
+    """Telegram login par FloodWait aaye to crash nahi karega, wait karke dobara try karega."""
+    while True:
+        try:
+            await app.start()
+            return
+        except FloodWait as exc:
+            wait = int(getattr(exc, "value", 60) or 60)
+            LOG.warning("Telegram ne %s second ka wait manga. Wait ke baad dobara try karunga.", wait)
+            await asyncio.sleep(wait + 5)
+
+
 async def register_commands() -> None:
     """Group aur private dono mein '/' dabane par command list apne aap dikhegi."""
     commands = [BotCommand(name, desc) for name, desc in COMMANDS]
@@ -26,7 +39,7 @@ async def register_commands() -> None:
 
 
 async def run() -> None:
-    await app.start()
+    await start_with_retry()
     if assistant is not None and call is not None:
         await assistant.start()
         await call.start()
