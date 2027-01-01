@@ -126,30 +126,86 @@ def download_audio(url: str) -> tuple[str, str]:
 # ---------- assistant account (voice chat join) ----------
 
 _assistant_id = None
+_dialogs_loaded = False
 
 
-async def ensure_assistant(chat_id: int) -> bool:
-    """Assistant account group mein nahi hai to join karne ki koshish karta hai."""
+async def _load_assistant_peers() -> None:
+    """Assistant ka session memory mein hai. Restart ke baad group ki info nahi hoti,
+    isliye ek baar saare dialogs load karte hain taaki group pehchana jaye."""
+    global _dialogs_loaded
+    if _dialogs_loaded:
+        return
+    try:
+        async for _ in assistant.get_dialogs():
+            pass
+        _dialogs_loaded = True
+    except Exception as exc:
+        LOG.warning("assistant dialogs load failed: %s", exc)
+
+
+async def _member_state(chat_id: int) -> str:
+    """Returns: member, out, banned, ya unknown."""
+    try:
+        member = await assistant.get_chat_member(chat_id, _assistant_id)
+    except UserNotParticipant:
+        return "out"
+    except RPCError as exc:
+        LOG.warning("assistant member check failed: %s", exc)
+        return "unknown"
+    if member.status == enums.ChatMemberStatus.BANNED:
+        return "banned"
+    if member.status == enums.ChatMemberStatus.LEFT:
+        return "out"
+    return "member"
+
+
+async def ensure_assistant(chat_id: int) -> tuple[bool, str]:
+    """Returns (ok, reason). ok=True matlab assistant group mein hai ya join ho gaya."""
     global _assistant_id
     if _assistant_id is None:
         _assistant_id = (await assistant.get_me()).id
-    try:
-        await assistant.get_chat_member(chat_id, _assistant_id)
-        return True
-    except UserNotParticipant:
-        pass
-    except RPCError as exc:
-        LOG.warning("assistant member check failed: %s", exc)
+    await _load_assistant_peers()
+
+    now = await _member_state(chat_id)
+    if now == "member":
+        return True, ""
+    if now == "banned":
+        return False, "The assistant account is banned in this group. Unban it in group settings, then try again."
+
     try:
         chat = await app.get_chat(chat_id)
-        target = chat.username or await app.export_chat_invite_link(chat_id)
+    except RPCError as exc:
+        return False, f"Bot cannot read this group: {exc}"
+
+    if chat.username:
+        target = chat.username
+    else:
+        try:
+            # Yahan invite link ki string chahiye (.invite_link), pura object nahi
+            target = (await app.export_chat_invite_link(chat_id)).invite_link
+        except RPCError:
+            return False, "Give the bot the 'Invite users via link' admin right. Then the assistant can join."
+
+    try:
         await assistant.join_chat(target)
-        return True
+        return True, ""
     except UserAlreadyParticipant:
-        return True
+        return True, ""
+    except RPCError as exc:
+        text = str(exc).upper()
+        if "INVITE_REQUEST_SENT" in text or "JOIN_REQUEST" in text:
+            # Group mein join request maangi gayi hai. Bot ka auto-accept approve karega, thoda wait karo.
+            await asyncio.sleep(5)
+            if await _member_state(chat_id) == "member":
+                return True, ""
+            return False, "Join request sent. Approve the assistant in the group's join requests, or send /acceptall."
+        if "BANNED" in text:
+            return False, "The assistant account is banned in this group. Unban it, then try again."
+        LOG.warning("assistant join failed: %s", exc)
+        return False, f"Assistant could not join: {exc}"
     except Exception as exc:
         LOG.warning("assistant join failed: %s", exc)
-        return False
+        return False, "Assistant could not join. Check the Railway logs."
 
 
 # ---------- message helpers ----------
@@ -350,11 +406,14 @@ async def play_cmd(_, m):
         )
 
     await _show(chat_id, ui.progress_text("🔊 BUFFERING", track.title, 40, "Buffering lossless VC audio..."), status)
-    if not await ensure_assistant(chat_id):
-        return await _show(chat_id, ui.notice(
-            "❌", "Assistant is not in this group",
-            "Add the assistant account to the group, or give the bot the invite link right.",
-        ), status, transient=True)
+    ok, reason = await ensure_assistant(chat_id)
+    if not ok:
+        return await _show(
+            chat_id,
+            ui.notice("❌", "Assistant is not in this group", esc(reason)),
+            status,
+            transient=True,
+        )
     await _show(chat_id, ui.progress_text("🔊 BUFFERING", track.title, 75, "Almost there..."), status)
     st.tracks.clear()
     if force:
