@@ -1,0 +1,10 @@
+# Secrets aur data GitHub par na jayein
+.env
+data/
+cookies.txt
+*.session
+*.session-journal
+
+# Python cache
+__pycache__/
+*.pyc
